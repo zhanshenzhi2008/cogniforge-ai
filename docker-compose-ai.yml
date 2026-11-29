@@ -36,6 +36,29 @@ services:
       retries: 3
       start_period: 30s
 
+  # 网页入库 Crawl4AI（Go CRAWL4AI_URL=http://cogniforge-crawl:8087）；不对外暴露
+  cogniforge-crawl:
+    image: ghcr.io/${IMAGE_NAMESPACE:-zhanshenzhi2008}/cogniforge-crawl:latest
+    container_name: cogniforge-crawl
+    restart: unless-stopped
+    mem_limit: ${CRAWL_MEM_LIMIT:-1g}
+    mem_reservation: ${CRAWL_MEM_RESERVATION:-512m}
+    cpus: ${CRAWL_CPUS:-1.0}
+    expose:
+      - "8087"
+    environment:
+      CRAWL4AI_STUB: ${CRAWL4AI_STUB:-0}
+    networks:
+      - cogniforge-net
+    labels:
+      - "traefik.enable=false"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8087/health', timeout=10)"]
+      interval: 30s
+      timeout: 15s
+      retries: 3
+      start_period: 90s
+
 networks:
   cogniforge-net:
     external: true

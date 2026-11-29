@@ -12,7 +12,7 @@ FastAPI-based AI service: Agent、RAG（解析/分块/向量库）、Memory。
 - **Memory Management**: Conversation history and context
 - **Function Calling**: Tool registration and execution
 
-> **Crawl4AI**：切片 1 已加同仓 `crawl/` **stub**（`/health`、`/fetch`）；Go 用 `engine=crawl4ai` + 环境变量 `CRAWL4AI_URL`。真容器 / `Dockerfile.crawl` / compose 第二服务仍待做。现网网页入库仍以 Jina / Firecrawl / basic 为主。
+> **Crawl4AI**：`crawl/` + `Dockerfile.crawl` + compose 服务 `cogniforge-crawl`（8087）。Go：`engine=crawl4ai` + `CRAWL4AI_URL`。本地可 `CRAWL4AI_STUB=1`。镜像推 GHCR 的 CD 可后续补。现网默认仍可用 Jina / Firecrawl / basic。
 
 ## Architecture
 
