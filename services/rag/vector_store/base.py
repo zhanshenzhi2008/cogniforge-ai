@@ -64,8 +64,12 @@ class BaseVectorStore(ABC):
         query_vector: List[float],
         top_k: int = 5,
         filter_kwargs: Optional[Dict[str, Any]] = None,
+        document_ids: Optional[List[str]] = None,
     ) -> List[SearchResult]:
-        """Search for similar vectors."""
+        """Search for similar vectors.
+
+        document_ids: optional allowlist on metadata.document_id (applied before LIMIT).
+        """
         pass
 
     @abstractmethod

@@ -197,8 +197,12 @@ class PGVectorStore(BaseVectorStore):
         query_vector: List[float],
         top_k: int = 5,
         filter_kwargs: Optional[Dict[str, Any]] = None,
+        document_ids: Optional[List[str]] = None,
     ) -> List[SearchResult]:
         """Search for similar vectors."""
+        if document_ids is not None and len(document_ids) == 0:
+            return []
+
         table_name = self._sanitize_table_name(collection_name)
 
         query = f"""
@@ -208,14 +212,19 @@ class PGVectorStore(BaseVectorStore):
         """
 
         params: List[Any] = [query_vector]
+        filter_conditions: List[str] = []
+
+        if document_ids is not None:
+            filter_conditions.append("metadata->>'document_id' = ANY(%s)")
+            params.append(list(document_ids))
 
         if filter_kwargs:
-            filter_conditions = []
             for key, value in filter_kwargs.items():
                 filter_conditions.append("metadata->>%s = %s")
                 params.extend([key, str(value)])
-            if filter_conditions:
-                query += " WHERE " + " AND ".join(filter_conditions)
+
+        if filter_conditions:
+            query += " WHERE " + " AND ".join(filter_conditions)
 
         query += f"""
             ORDER BY embedding <=> %s::vector

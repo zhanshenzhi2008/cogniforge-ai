@@ -114,6 +114,8 @@ class SearchRequest(BaseModel):
     collection_name: str
     top_k: int = 5
     min_score: float = 0.0
+    # Go 侧生命周期/密级允许列表；None=不过滤；[]=无命中（短路）
+    document_ids: Optional[List[str]] = None
 
 
 class SearchResult(BaseModel):
@@ -205,12 +207,22 @@ async def search_knowledge(request: SearchRequest):
     if not _processor:
         raise HTTPException(status_code=503, detail="RAG processor not initialized")
 
+    # 空允许列表：策略下无可召回文档，避免无谓 embedding / 扫描
+    if request.document_ids is not None and len(request.document_ids) == 0:
+        return {
+            "query": request.query,
+            "results": [],
+            "total": 0,
+            "trace_id": get_current_trace_id(),
+        }
+
     try:
         results = _processor.search(
             query=request.query,
             collection_name=request.collection_name,
             top_k=request.top_k,
-            min_score=request.min_score
+            min_score=request.min_score,
+            document_ids=request.document_ids,
         )
 
         return {

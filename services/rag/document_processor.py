@@ -217,15 +217,23 @@ class DocumentProcessor:
         query: str,
         collection_name: str,
         top_k: int = 5,
-        min_score: float = 0.0
+        min_score: float = 0.0,
+        document_ids: Optional[List[str]] = None,
     ) -> List[dict]:
-        """Search for relevant document chunks."""
+        """Search for relevant document chunks.
+
+        document_ids: when set, only chunks whose metadata.document_id is in the list.
+        """
+        if document_ids is not None and len(document_ids) == 0:
+            return []
+
         query_embedding = self.embedder.embed(query)
 
         results = self.vector_store.search(
             collection_name=collection_name,
             query_vector=query_embedding,
-            top_k=top_k
+            top_k=top_k,
+            document_ids=document_ids,
         )
 
         filtered = [r for r in results if r.score >= min_score]
