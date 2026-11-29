@@ -1,5 +1,5 @@
 # =============================================================================
-# GitHub Actions CD 模板：cogniforge-ai (Python)
+# GitHub Actions CD 模板：cogniforge-ai (Python) + cogniforge-crawl
 # 硬规则：CI 成功后再部署（workflow_run）；勿与 CI 并行 push 触发
 # =============================================================================
 
@@ -20,19 +20,20 @@ env:
   # ── 镜像仓库（env，公开信息）───────────────────────────────
   IMAGE_REGISTRY: ghcr.io
   IMAGE_NAMESPACE: ${{ github.repository_owner }}
-  # 与仓名对齐（同 ai-job-hunter）：ghcr.io/<owner>/<IMAGE_NAME>
+  # 与仓名对齐：ghcr.io/<owner>/<IMAGE_NAME>
   IMAGE_NAME: cogniforge-ai
+  CRAWL_IMAGE_NAME: cogniforge-crawl
 
   # ── 服务器部署路径 ──────────────────────────────────────────
   DEPLOY_PATH: /opt/project/cogniforge
   COMPOSE_FILE: docker-compose-ai.yml
-  COMPOSE_SERVICES: cogniforge-ai
+  COMPOSE_SERVICES: cogniforge-ai cogniforge-crawl
 
 jobs:
   # ---------------------------------------------------------------------------
-  # 构建 + 推送镜像
+  # 构建 + 推送 AI 镜像
   # ---------------------------------------------------------------------------
-  build:
+  build-ai:
     runs-on: ubuntu-latest
     if: >-
       github.event_name == 'workflow_dispatch' ||
@@ -59,7 +60,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and push image
+      - name: Build and push AI image
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -75,10 +76,54 @@ jobs:
           cache-to: type=gha,mode=max
 
   # ---------------------------------------------------------------------------
+  # 构建 + 推送 Crawl4AI 镜像
+  # ---------------------------------------------------------------------------
+  build-crawl:
+    runs-on: ubuntu-latest
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.head_branch == 'main')
+    environment: xcy
+
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to ${{ env.IMAGE_REGISTRY }}
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.IMAGE_REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push crawl image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile.crawl
+          push: true
+          provenance: false
+          sbom: false
+          tags: |
+            ${{ env.IMAGE_REGISTRY }}/${{ env.IMAGE_NAMESPACE }}/${{ env.CRAWL_IMAGE_NAME }}:${{ github.event.workflow_run.head_sha || github.sha }}
+            ${{ env.IMAGE_REGISTRY }}/${{ env.IMAGE_NAMESPACE }}/${{ env.CRAWL_IMAGE_NAME }}:latest
+          cache-from: type=gha,scope=crawl
+          cache-to: type=gha,mode=max,scope=crawl
+
+  # ---------------------------------------------------------------------------
   # 部署到远程服务器（git pull 镜像 + docker compose up）
   # ---------------------------------------------------------------------------
   deploy:
-    needs: build
+    needs: [build-ai, build-crawl]
     runs-on: ubuntu-latest
     if: >-
       github.event_name == 'workflow_dispatch' ||
@@ -100,7 +145,7 @@ jobs:
           port: ${{ secrets.DEPLOY_SSH_PORT || '22' }}
           timeout: 15m
           command_timeout: 15m
-          envs: DEPLOY_PATH,COMPOSE_FILE,COMPOSE_SERVICES,IMAGE_REGISTRY,IMAGE_NAMESPACE,IMAGE_NAME
+          envs: DEPLOY_PATH,COMPOSE_FILE,COMPOSE_SERVICES,IMAGE_REGISTRY,IMAGE_NAMESPACE,IMAGE_NAME,CRAWL_IMAGE_NAME
           script: |
             set -e
             export DOCKER_CLI_HINTS=false
@@ -128,9 +173,12 @@ jobs:
             fi
 
             # ── 拉取镜像（直接拉 latest，与 compose 一致）─────────
-            IMAGE_FULL="$IMAGE_REGISTRY/$IMAGE_NAMESPACE/$IMAGE_NAME"
-            echo "拉取镜像: ${IMAGE_FULL}:latest"
-            docker pull "${IMAGE_FULL}:latest"
+            AI_IMAGE="$IMAGE_REGISTRY/$IMAGE_NAMESPACE/$IMAGE_NAME"
+            CRAWL_IMAGE="$IMAGE_REGISTRY/$IMAGE_NAMESPACE/$CRAWL_IMAGE_NAME"
+            echo "拉取镜像: ${AI_IMAGE}:latest"
+            docker pull "${AI_IMAGE}:latest"
+            echo "拉取镜像: ${CRAWL_IMAGE}:latest"
+            docker pull "${CRAWL_IMAGE}:latest"
 
             # ── 重启容器 ─────────────────────────────────────────
             docker compose -f "$DEPLOY_PATH/$COMPOSE_FILE" up -d --no-deps $COMPOSE_SERVICES
