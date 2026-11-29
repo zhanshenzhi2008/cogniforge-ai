@@ -41,9 +41,10 @@ services:
     image: ghcr.io/${IMAGE_NAMESPACE:-zhanshenzhi2008}/cogniforge-crawl:latest
     container_name: cogniforge-crawl
     restart: unless-stopped
-    mem_limit: ${CRAWL_MEM_LIMIT:-1g}
-    mem_reservation: ${CRAWL_MEM_RESERVATION:-512m}
-    cpus: ${CRAWL_CPUS:-1.0}
+    # 小机默认 512m；真浏览器抓取吃紧时再在 .env 调高 CRAWL_MEM_LIMIT
+    mem_limit: ${CRAWL_MEM_LIMIT:-512m}
+    mem_reservation: ${CRAWL_MEM_RESERVATION:-256m}
+    cpus: ${CRAWL_CPUS:-0.5}
     expose:
       - "8087"
     environment:
