@@ -154,13 +154,12 @@ jobs:
             # ── 登录镜像仓库 ─────────────────────────────────────
             echo "${{ secrets.GITHUB_TOKEN }}" | docker login $IMAGE_REGISTRY -u "${{ github.actor }}" --password-stdin
 
-            # ── 确保网络存在 ─────────────────────────────────────
+            # ── 确保公用库网络存在（compose 用 driver+name，不用 external）──
             docker network inspect db-net >/dev/null 2>&1 || {
-              echo "ERROR: db-net 不存在，请先确保 PostgreSQL/Redis 已部署"
+              echo "ERROR: db-net 不存在，请先在 /opt/databases 起 PG/Redis（compose name: db-net）"
               exit 1
             }
-            docker network inspect cogniforge-net >/dev/null 2>&1 || \
-              docker network create cogniforge-net
+            # cogniforge-net 由 compose name: 强制同名；不必在此 create
 
             # ── 验证部署目录 ──────────────────────────────────────
             if [ ! -d "$DEPLOY_PATH" ]; then

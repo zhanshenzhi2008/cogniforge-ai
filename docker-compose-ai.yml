@@ -60,10 +60,11 @@ services:
       retries: 3
       start_period: 90s
 
+# Compose V2：driver + name 强制同名，不用 external
 networks:
   cogniforge-net:
-    external: true
+    driver: bridge
     name: cogniforge-net
   db-net:
-    external: true
+    driver: bridge
     name: db-net
