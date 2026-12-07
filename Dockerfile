@@ -6,9 +6,16 @@ FROM python:3.12-slim
 WORKDIR /app
 
 # Install system dependencies（tzdata + TZ：Portainer / 应用日志用北京时间）
+# tesseract：扫描 PDF OCR；ffmpeg：音视频抽音轨 ASR
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
     tzdata \
+    tesseract-ocr \
+    tesseract-ocr-eng \
+    tesseract-ocr-chi-sim \
+    ffmpeg \
+    libgl1 \
+    libglib2.0-0 \
     && rm -rf /var/lib/apt/lists/*
 
 ENV TZ=Asia/Shanghai

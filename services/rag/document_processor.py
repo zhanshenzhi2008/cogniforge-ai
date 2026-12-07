@@ -5,12 +5,20 @@ import logging
 from dataclasses import dataclass
 from typing import List, Optional
 
+from .cleaning import clean_header_footer_noise
 from .parsers import registry as parser_registry
 from .splitters.factory import create_splitter
 from .embedding import create_embedder, BaseEmbedder
 from .vector_store import create_vector_store, BaseVectorStore, VectorEntry
 
 logger = logging.getLogger(__name__)
+
+
+def _content_after_clean(parsed_content: Optional[str]) -> str:
+    raw = (parsed_content or "").strip()
+    if not raw:
+        return ""
+    return clean_header_footer_noise(raw).strip()
 
 
 @dataclass
@@ -103,7 +111,7 @@ class DocumentProcessor:
     ) -> dict:
         """Parse + split only (no embedding). Used by upload UI preview."""
         parsed = parser_registry.parse(file_path)
-        content = (parsed.content or "").strip()
+        content = _content_after_clean(parsed.content)
         if not content:
             raise ValueError(
                 "未能从文件提取文字（扫描版 PDF / 空文件无法预览分块，请换可复制文字的 PDF 或 TXT/MD）"
@@ -148,6 +156,11 @@ class DocumentProcessor:
         try:
             logger.info(f"Parsing document: {file_path}")
             parsed = parser_registry.parse(file_path)
+            content = _content_after_clean(parsed.content)
+            if not content:
+                raise ValueError(
+                    "未能从文件提取文字（扫描版 PDF 若未装 Tesseract 可能抽不出字）"
+                )
 
             size = chunk_size if chunk_size is not None else self.chunk_size
             overlap = chunk_overlap if chunk_overlap is not None else self.chunk_overlap
@@ -157,11 +170,15 @@ class DocumentProcessor:
                 size,
                 overlap,
             )
+            meta = dict(metadata or {})
+            if isinstance(parsed.metadata, dict):
+                if parsed.metadata.get("ocr_pages"):
+                    meta["ocr_pages"] = parsed.metadata["ocr_pages"]
             chunks = self._build_chunks(
-                content=parsed.content,
+                content=content,
                 document_id=document_id,
                 source=file_path,
-                metadata=metadata,
+                metadata=meta,
                 chunk_size=size,
                 chunk_overlap=overlap,
                 split_mode=split_mode,

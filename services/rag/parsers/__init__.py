@@ -10,6 +10,7 @@ from .pdf_parser import PDFParser
 from .docx_parser import DOCXParser
 from .txt_parser import TXTParser
 from .html_parser import HTMLParser
+from .av_parser import AUDIO_EXTS, VIDEO_EXTS, AudioParser, VideoParser
 
 logger = logging.getLogger(__name__)
 
@@ -26,6 +27,12 @@ class ParserRegistry:
         self.register('.md', TXTParser())
         self.register('.html', HTMLParser())
         self.register('.htm', HTMLParser())
+        audio = AudioParser()
+        video = VideoParser()
+        for ext in AUDIO_EXTS:
+            self.register(ext, audio)
+        for ext in VIDEO_EXTS:
+            self.register(ext, video)
 
     def register(self, extension: str, parser: BaseParser):
         """Register a parser for a file extension."""
