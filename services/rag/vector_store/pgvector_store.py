@@ -191,6 +191,19 @@ class PGVectorStore(BaseVectorStore):
             self._rollback_quiet()
             raise
 
+    @staticmethod
+    def _parse_vector(raw: Any) -> Optional[List[float]]:
+        if raw is None:
+            return None
+        if isinstance(raw, (list, tuple)):
+            return [float(x) for x in raw]
+        s = str(raw).strip()
+        if s.startswith("[") and s.endswith("]"):
+            s = s[1:-1]
+        if not s:
+            return None
+        return [float(x) for x in s.split(",")]
+
     def search(
         self,
         collection_name: str,
@@ -198,6 +211,7 @@ class PGVectorStore(BaseVectorStore):
         top_k: int = 5,
         filter_kwargs: Optional[Dict[str, Any]] = None,
         document_ids: Optional[List[str]] = None,
+        include_vectors: bool = False,
     ) -> List[SearchResult]:
         """Search for similar vectors."""
         if document_ids is not None and len(document_ids) == 0:
@@ -205,9 +219,12 @@ class PGVectorStore(BaseVectorStore):
 
         table_name = self._sanitize_table_name(collection_name)
 
+        select_cols = "id, text_content, metadata, 1 - (embedding <=> %s::vector) as similarity"
+        if include_vectors:
+            select_cols += ", embedding"
+
         query = f"""
-            SELECT id, text_content, metadata,
-                   1 - (embedding <=> %s::vector) as similarity
+            SELECT {select_cols}
             FROM {table_name}
         """
 
@@ -241,16 +258,78 @@ class PGVectorStore(BaseVectorStore):
 
         results = []
         for row in rows:
+            vector = None
+            if include_vectors and len(row) > 4:
+                vector = self._parse_vector(row[4])
             results.append(
                 SearchResult(
                     id=row[0],
                     text=row[1],
                     metadata=row[2] or {},
                     score=float(row[3]) if row[3] is not None else 0.0,
+                    vector=vector,
                 )
             )
 
         return results
+
+    def keyword_search(
+        self,
+        collection_name: str,
+        query: str,
+        top_k: int = 5,
+        document_ids: Optional[List[str]] = None,
+    ) -> List[SearchResult]:
+        """Simple keyword ranking over text_content (ILIKE token hits)."""
+        if document_ids is not None and len(document_ids) == 0:
+            return []
+        q = (query or "").strip()
+        if not q:
+            return []
+        table_name = self._sanitize_table_name(collection_name)
+        tokens = [t for t in re.split(r"\s+", q) if t][:8]
+        if not tokens:
+            tokens = [q]
+
+        # score = sum(1 for each token found); prefer shorter matches via length penalty
+        score_expr = " + ".join(
+            ["(CASE WHEN text_content ILIKE %s THEN 1 ELSE 0 END)"] * len(tokens)
+        )
+        sql = f"""
+            SELECT id, text_content, metadata,
+                   ({score_expr})::float AS kw_score
+            FROM {table_name}
+        """
+        params: List[Any] = [f"%{t}%" for t in tokens]
+        filters: List[str] = [f"({score_expr}) > 0"]
+        params.extend([f"%{t}%" for t in tokens])
+        if document_ids is not None:
+            filters.append("metadata->>'document_id' = ANY(%s)")
+            params.append(list(document_ids))
+        sql += " WHERE " + " AND ".join(filters)
+        sql += f" ORDER BY kw_score DESC, char_length(text_content) ASC LIMIT {int(top_k)}"
+
+        try:
+            self._cursor.execute(sql, params)
+            rows = self._cursor.fetchall()
+        except Exception:
+            self._rollback_quiet()
+            raise
+
+        out: List[SearchResult] = []
+        for row in rows:
+            score = float(row[3]) if row[3] is not None else 0.0
+            # normalize roughly to 0..1
+            norm = min(1.0, score / max(len(tokens), 1))
+            out.append(
+                SearchResult(
+                    id=row[0],
+                    text=row[1],
+                    metadata=row[2] or {},
+                    score=norm,
+                )
+            )
+        return out
 
     def delete(self, collection_name: str, entry_id: str) -> None:
         """Delete an entry by ID."""

@@ -1,16 +1,22 @@
 """
 RAG Service Router
 """
+import json
 import logging
 import os
 from pathlib import Path
 from fastapi import APIRouter, HTTPException, UploadFile, File, Body
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
 from typing import Optional, List
 
 from services.rag import DocumentProcessor
 from app.tracing import get_current_trace_id
+
+
+def _sse_bytes(event: str, data: dict) -> bytes:
+    payload = json.dumps(data, ensure_ascii=False)
+    return f"event: {event}\ndata: {payload}\n\n".encode("utf-8")
 
 logger = logging.getLogger(__name__)
 
@@ -116,6 +122,13 @@ class SearchRequest(BaseModel):
     min_score: float = 0.0
     # Go 侧生命周期/密级允许列表；None=不过滤；[]=无命中（短路）
     document_ids: Optional[List[str]] = None
+    use_mmr: bool = False
+    mmr_lambda: float = 0.5
+    search_mode: Optional[str] = "semantic"
+    hybrid_semantic_weight: Optional[float] = 0.7
+    # Go 侧可能传 rerank；Python 检索不执行外部 Rerank（由 Go 完成）
+    rerank: Optional[bool] = None
+    rerank_provider_id: Optional[str] = None
 
 
 class SearchResult(BaseModel):
@@ -201,6 +214,55 @@ async def preview_chunks(request: PreviewRequest):
         raise HTTPException(status_code=500, detail=f"预览分块失败: {e}") from e
 
 
+@router.post("/preview/stream")
+async def preview_chunks_stream(request: PreviewRequest):
+    """SSE preview: phase / chunk / metrics / done|error."""
+    if not _processor:
+        raise HTTPException(status_code=503, detail="RAG processor not initialized")
+    resolved_path = resolve_file_path(request.file_path)
+    if not Path(resolved_path).is_file():
+        raise HTTPException(
+            status_code=400,
+            detail=f"预览文件不存在或 AI 读不到上传目录: {resolved_path}",
+        )
+
+    def gen():
+        for event, data in _processor.preview_chunks_events(
+            file_path=resolved_path,
+            chunk_size=request.chunk_size,
+            chunk_overlap=request.chunk_overlap,
+            split_mode=request.split_mode or "recursive",
+            separator=request.separator,
+            max_chunks=request.max_chunks or 20,
+        ):
+            yield _sse_bytes(event, data)
+
+    return StreamingResponse(gen(), media_type="text/event-stream")
+
+
+@router.post("/process/stream")
+async def process_document_stream(request: ProcessRequest):
+    """SSE process: phase / chunk / embed_progress / metrics / done|error."""
+    if not _processor:
+        raise HTTPException(status_code=503, detail="RAG processor not initialized")
+    resolved_path = resolve_file_path(request.file_path)
+
+    def gen():
+        for event, data in _processor.process_document_events(
+            file_path=resolved_path,
+            document_id=request.document_id,
+            collection_name=request.collection_name,
+            metadata=request.metadata,
+            chunk_size=request.chunk_size,
+            chunk_overlap=request.chunk_overlap,
+            split_mode=request.split_mode or "recursive",
+            separator=request.separator,
+        ):
+            yield _sse_bytes(event, data)
+
+    return StreamingResponse(gen(), media_type="text/event-stream")
+
+
 @router.post("/search")
 async def search_knowledge(request: SearchRequest):
     """Search the knowledge base for relevant documents."""
@@ -217,12 +279,21 @@ async def search_knowledge(request: SearchRequest):
         }
 
     try:
+        hy = 0.7 if request.hybrid_semantic_weight is None else float(request.hybrid_semantic_weight)
+        # 若后续还要 Rerank，多取一些候选给 Go
+        top_k = int(request.top_k)
+        if request.rerank:
+            top_k = max(top_k, min(top_k * 3, 30))
         results = _processor.search(
             query=request.query,
             collection_name=request.collection_name,
-            top_k=request.top_k,
+            top_k=top_k,
             min_score=request.min_score,
             document_ids=request.document_ids,
+            use_mmr=bool(request.use_mmr),
+            mmr_lambda=float(request.mmr_lambda),
+            search_mode=request.search_mode or "semantic",
+            hybrid_semantic_weight=hy,
         )
 
         return {

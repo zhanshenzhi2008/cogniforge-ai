@@ -22,6 +22,7 @@ class _FakeStore:
         top_k: int = 5,
         filter_kwargs: Optional[Dict[str, Any]] = None,
         document_ids: Optional[List[str]] = None,
+        include_vectors: bool = False,
     ):
         self.search_calls += 1
         self.last_document_ids = document_ids

@@ -22,6 +22,7 @@ class SearchResult:
     text: str
     score: float
     metadata: Dict[str, Any]
+    vector: Optional[List[float]] = None
 
 
 class BaseVectorStore(ABC):
@@ -65,10 +66,12 @@ class BaseVectorStore(ABC):
         top_k: int = 5,
         filter_kwargs: Optional[Dict[str, Any]] = None,
         document_ids: Optional[List[str]] = None,
+        include_vectors: bool = False,
     ) -> List[SearchResult]:
         """Search for similar vectors.
 
         document_ids: optional allowlist on metadata.document_id (applied before LIMIT).
+        include_vectors: when True, fill SearchResult.vector for MMR etc.
         """
         pass
 
