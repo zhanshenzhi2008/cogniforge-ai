@@ -40,10 +40,27 @@ class HTMLParser(BaseParser):
             raise
 
     def _strip_html(self, html: str) -> str:
-        """Remove HTML tags and return plain text."""
+        """Remove HTML tags and return plain text.
+
+        Headings become ATX Markdown (``#``…``######``) so structure splitting can use them.
+        """
         html = re.sub(r'<script[^>]*>.*?</script>', '', html, flags=re.DOTALL | re.IGNORECASE)
         html = re.sub(r'<style[^>]*>.*?</style>', '', html, flags=re.DOTALL | re.IGNORECASE)
-        html = re.sub(r'<(?:p|div|br|h[1-6]|li|tr)[^>]*>', '\n', html, flags=re.IGNORECASE)
+
+        def _heading_to_atx(m: re.Match) -> str:
+            level = int(m.group(1))
+            inner = re.sub(r'<[^>]+>', '', m.group(2)).strip()
+            if not inner:
+                return "\n"
+            return f"\n{'#' * level} {inner}\n"
+
+        html = re.sub(
+            r'<h([1-6])(?:\s[^>]*)?>\s*(.*?)\s*</h\1>',
+            _heading_to_atx,
+            html,
+            flags=re.DOTALL | re.IGNORECASE,
+        )
+        html = re.sub(r'<(?:p|div|br|li|tr)[^>]*>', '\n', html, flags=re.IGNORECASE)
         html = re.sub(r'<[^>]+>', '', html)
         html = re.sub(r'\n\s*\n', '\n\n', html)
         html = re.sub(r'[ \t]+', ' ', html)

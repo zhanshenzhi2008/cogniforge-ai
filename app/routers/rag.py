@@ -115,6 +115,22 @@ class PreviewRequest(BaseModel):
     max_chunks: Optional[int] = 20
 
 
+class RecommendRequest(BaseModel):
+    file_path: str
+    chunk_size: Optional[int] = 512
+    chunk_overlap: Optional[int] = 50
+    separator: Optional[str] = None
+
+
+class ComparePreviewRequest(BaseModel):
+    file_path: str
+    modes: Optional[List[str]] = None
+    chunk_size: Optional[int] = 512
+    chunk_overlap: Optional[int] = 50
+    separator: Optional[str] = None
+    max_chunks: Optional[int] = 10
+
+
 class SearchRequest(BaseModel):
     query: str
     collection_name: str
@@ -238,6 +254,62 @@ async def preview_chunks_stream(request: PreviewRequest):
             yield _sse_bytes(event, data)
 
     return StreamingResponse(gen(), media_type="text/event-stream")
+
+
+@router.post("/recommend")
+async def recommend_splits(request: RecommendRequest):
+    """Rule-based split-mode recommendations (no LLM)."""
+    if not _processor:
+        raise HTTPException(status_code=503, detail="RAG processor not initialized")
+    resolved_path = resolve_file_path(request.file_path)
+    if not Path(resolved_path).is_file():
+        raise HTTPException(
+            status_code=400,
+            detail=f"预览文件不存在或 AI 读不到上传目录: {resolved_path}",
+        )
+    try:
+        data = _processor.recommend_splits(
+            file_path=resolved_path,
+            preferred_separator=request.separator,
+            chunk_size=request.chunk_size,
+            chunk_overlap=request.chunk_overlap,
+        )
+        data["trace_id"] = get_current_trace_id()
+        return data
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    except Exception as e:
+        logger.error(f"Error recommending splits: {e}")
+        raise HTTPException(status_code=500, detail=f"推荐切分失败: {e}") from e
+
+
+@router.post("/preview/compare")
+async def preview_compare(request: ComparePreviewRequest):
+    """Parse once; compare up to 3 split modes."""
+    if not _processor:
+        raise HTTPException(status_code=503, detail="RAG processor not initialized")
+    resolved_path = resolve_file_path(request.file_path)
+    if not Path(resolved_path).is_file():
+        raise HTTPException(
+            status_code=400,
+            detail=f"预览文件不存在或 AI 读不到上传目录: {resolved_path}",
+        )
+    try:
+        data = _processor.preview_compare(
+            file_path=resolved_path,
+            modes=request.modes,
+            chunk_size=request.chunk_size,
+            chunk_overlap=request.chunk_overlap,
+            separator=request.separator,
+            max_chunks=request.max_chunks or 10,
+        )
+        data["trace_id"] = get_current_trace_id()
+        return data
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    except Exception as e:
+        logger.error(f"Error comparing previews: {e}")
+        raise HTTPException(status_code=500, detail=f"对比预览失败: {e}") from e
 
 
 @router.post("/process/stream")

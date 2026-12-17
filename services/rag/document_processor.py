@@ -5,9 +5,12 @@ import logging
 from dataclasses import dataclass
 from typing import Iterator, List, Optional, Tuple
 
+from pathlib import Path
+
 from .chunk_metrics import compute_chunk_metrics
 from .cleaning import clean_header_footer_noise
 from .parsers import registry as parser_registry
+from .recommend import recommend_split_modes
 from .splitters.factory import create_splitter
 from .embedding import create_embedder, BaseEmbedder
 from .vector_store import create_vector_store, BaseVectorStore, VectorEntry
@@ -139,14 +142,113 @@ class DocumentProcessor:
             "preview_count": len(preview),
             "char_count": len(content),
             "metrics": metrics,
-            "chunks": [
+            "chunks": [self._preview_item(c) for c in preview],
+        }
+
+    @staticmethod
+    def _preview_item(c: ChunkResult) -> dict:
+        item = {
+            "index": c.index,
+            "content": c.content,
+            "char_count": len(c.content),
+        }
+        meta = c.metadata or {}
+        path = meta.get("heading_path")
+        if path:
+            item["heading_path"] = path
+        level = meta.get("heading_level")
+        if level is not None and level != "":
+            item["heading_level"] = level
+        return item
+
+    def _parse_clean(self, file_path: str) -> str:
+        parsed = parser_registry.parse(file_path)
+        content = _content_after_clean(parsed.content)
+        if not content:
+            raise ValueError(
+                "未能从文件提取文字（扫描版 PDF / 空文件无法预览分块，请换可复制文字的 PDF 或 TXT/MD）"
+            )
+        return content
+
+    def recommend_splits(
+        self,
+        file_path: str,
+        preferred_separator: Optional[str] = None,
+        chunk_size: Optional[int] = None,
+        chunk_overlap: Optional[int] = None,
+    ) -> dict:
+        """Rule-based split recommendations for a file."""
+        content = self._parse_clean(file_path)
+        recs = recommend_split_modes(
+            content,
+            filename=Path(file_path).name,
+            preferred_separator=preferred_separator if preferred_separator is not None else "\n\n",
+            chunk_size=chunk_size if chunk_size is not None else self.chunk_size,
+            chunk_overlap=chunk_overlap if chunk_overlap is not None else self.chunk_overlap,
+        )
+        return {
+            "char_count": len(content),
+            "recommendations": recs,
+            "default_mode": recs[0]["split_mode"] if recs else "recursive",
+        }
+
+    def preview_compare(
+        self,
+        file_path: str,
+        modes: Optional[List[str]] = None,
+        chunk_size: Optional[int] = None,
+        chunk_overlap: Optional[int] = None,
+        separator: Optional[str] = None,
+        max_chunks: int = 20,
+        document_id: str = "preview",
+        metadata: dict = None,
+    ) -> dict:
+        """Parse once; split with up to 3 modes for side-by-side metrics."""
+        content = self._parse_clean(file_path)
+        size = chunk_size if chunk_size is not None else self.chunk_size
+        overlap = chunk_overlap if chunk_overlap is not None else self.chunk_overlap
+        raw_modes = modes or []
+        cleaned: List[str] = []
+        for m in raw_modes:
+            mode = (m or "").strip().lower()
+            if not mode:
+                continue
+            if mode in ("header_recursive", "header"):
+                mode = "structure"
+            if mode not in cleaned:
+                cleaned.append(mode)
+            if len(cleaned) >= 3:
+                break
+        if not cleaned:
+            cleaned = ["recursive"]
+
+        limit = max(1, min(max_chunks, 50))
+        comparisons = []
+        for mode in cleaned:
+            chunks = self._build_chunks(
+                content=content,
+                document_id=document_id,
+                source=file_path,
+                metadata=metadata,
+                chunk_size=size,
+                chunk_overlap=overlap,
+                split_mode=mode,
+                separator=separator,
+            )
+            metrics = compute_chunk_metrics([c.content for c in chunks])
+            preview = chunks[:limit]
+            comparisons.append(
                 {
-                    "index": c.index,
-                    "content": c.content,
-                    "char_count": len(c.content),
+                    "split_mode": mode,
+                    "total_chunks": len(chunks),
+                    "preview_count": len(preview),
+                    "metrics": metrics,
+                    "chunks": [self._preview_item(c) for c in preview],
                 }
-                for c in preview
-            ],
+            )
+        return {
+            "char_count": len(content),
+            "comparisons": comparisons,
         }
 
     def preview_chunks_events(
@@ -186,14 +288,7 @@ class DocumentProcessor:
             )
             limit = max(1, min(max_chunks, 50))
             for c in chunks[:limit]:
-                yield _sse_pair(
-                    "chunk",
-                    {
-                        "index": c.index,
-                        "content": c.content,
-                        "char_count": len(c.content),
-                    },
-                )
+                yield _sse_pair("chunk", self._preview_item(c))
             metrics = compute_chunk_metrics([c.content for c in chunks])
             metrics["char_count"] = len(content)
             metrics["preview_count"] = min(limit, len(chunks))

@@ -5,6 +5,7 @@ from typing import List, Optional
 
 from .base import BaseSplitter, TextChunk
 from .recursive_splitter import RecursiveCharacterSplitter
+from .structure_splitter import StructureHeaderSplitter
 
 
 class FixedSizeSplitter(BaseSplitter):
@@ -94,4 +95,6 @@ def create_splitter(
         return FixedSizeSplitter(size, overlap)
     if mode in ("separator", "by_separator"):
         return SeparatorSplitter(size, overlap, separator if separator is not None else "\n\n")
+    if mode in ("structure", "header_recursive", "header"):
+        return StructureHeaderSplitter(size, overlap)
     return RecursiveCharacterSplitter(size, overlap)
