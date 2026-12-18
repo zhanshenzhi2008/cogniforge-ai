@@ -30,6 +30,25 @@ def _content_after_clean(parsed_content: Optional[str]) -> str:
     return clean_header_footer_noise(raw).strip()
 
 
+class _EmbedProviderScope:
+    """Temporarily set GoEmbedder.provider_id for one ingest/search."""
+
+    def __init__(self, embedder, provider_id: Optional[str]):
+        self.embedder = embedder
+        self.provider_id = (provider_id or "").strip() or None
+        self._prev = None
+
+    def __enter__(self):
+        if hasattr(self.embedder, "provider_id"):
+            self._prev = getattr(self.embedder, "provider_id", None)
+            self.embedder.provider_id = self.provider_id
+        return self
+
+    def __exit__(self, *args):
+        if hasattr(self.embedder, "provider_id"):
+            self.embedder.provider_id = self._prev
+
+
 @dataclass
 class ChunkResult:
     """Result of chunking a document."""
@@ -308,73 +327,75 @@ class DocumentProcessor:
         chunk_overlap: Optional[int] = None,
         split_mode: str = "recursive",
         separator: Optional[str] = None,
+        embedding_provider_id: Optional[str] = None,
     ) -> ProcessingResult:
         """Process a document through the full RAG pipeline."""
         try:
-            logger.info(f"Parsing document: {file_path}")
-            parsed = parser_registry.parse(file_path)
-            content = _content_after_clean(parsed.content)
-            if not content:
-                raise ValueError(
-                    "未能从文件提取文字（扫描版 PDF 若未装 Tesseract 可能抽不出字）"
+            with _EmbedProviderScope(self.embedder, embedding_provider_id):
+                logger.info(f"Parsing document: {file_path}")
+                parsed = parser_registry.parse(file_path)
+                content = _content_after_clean(parsed.content)
+                if not content:
+                    raise ValueError(
+                        "未能从文件提取文字（扫描版 PDF 若未装 Tesseract 可能抽不出字）"
+                    )
+
+                size = chunk_size if chunk_size is not None else self.chunk_size
+                overlap = chunk_overlap if chunk_overlap is not None else self.chunk_overlap
+                logger.info(
+                    "Splitting into chunks (mode=%s size=%s overlap=%s)",
+                    split_mode,
+                    size,
+                    overlap,
+                )
+                meta = dict(metadata or {})
+                if isinstance(parsed.metadata, dict):
+                    if parsed.metadata.get("ocr_pages"):
+                        meta["ocr_pages"] = parsed.metadata["ocr_pages"]
+                chunks = self._build_chunks(
+                    content=content,
+                    document_id=document_id,
+                    source=file_path,
+                    metadata=meta,
+                    chunk_size=size,
+                    chunk_overlap=overlap,
+                    split_mode=split_mode,
+                    separator=separator,
                 )
 
-            size = chunk_size if chunk_size is not None else self.chunk_size
-            overlap = chunk_overlap if chunk_overlap is not None else self.chunk_overlap
-            logger.info(
-                "Splitting into chunks (mode=%s size=%s overlap=%s)",
-                split_mode,
-                size,
-                overlap,
-            )
-            meta = dict(metadata or {})
-            if isinstance(parsed.metadata, dict):
-                if parsed.metadata.get("ocr_pages"):
-                    meta["ocr_pages"] = parsed.metadata["ocr_pages"]
-            chunks = self._build_chunks(
-                content=content,
-                document_id=document_id,
-                source=file_path,
-                metadata=meta,
-                chunk_size=size,
-                chunk_overlap=overlap,
-                split_mode=split_mode,
-                separator=separator,
-            )
+                logger.info(f"Generating embeddings for {len(chunks)} chunks")
+                texts = [c.content for c in chunks]
+                embeddings = self.embedder.embed_batch(texts)
 
-            logger.info(f"Generating embeddings for {len(chunks)} chunks")
-            texts = [c.content for c in chunks]
-            embeddings = self.embedder.embed_batch(texts)
+                logger.info(f"Storing {len(chunks)} vectors in collection: {collection_name}")
 
-            logger.info(f"Storing {len(chunks)} vectors in collection: {collection_name}")
+                dimension = self.embedder.get_dimension()
+                self.vector_store.create_collection(collection_name, dimension)
 
-            dimension = self.embedder.get_dimension()
-            self.vector_store.create_collection(collection_name, dimension)
+                entries = []
+                for chunk, embedding in zip(chunks, embeddings):
+                    entry = VectorEntry(
+                        id=chunk.chunk_id,
+                        vector=embedding,
+                        text=chunk.content,
+                        metadata={
+                            "document_id": document_id,
+                            "chunk_index": chunk.index,
+                            **chunk.metadata
+                        }
+                    )
+                    entries.append(entry)
 
-            entries = []
-            for chunk, embedding in zip(chunks, embeddings):
-                entry = VectorEntry(
-                    id=chunk.chunk_id,
-                    vector=embedding,
-                    text=chunk.content,
-                    metadata={
-                        "document_id": document_id,
-                        "chunk_index": chunk.index,
-                        **chunk.metadata
-                    }
+                self.vector_store.insert_batch(collection_name, entries)
+
+                logger.info(f"Successfully processed document {document_id}: {len(chunks)} chunks")
+
+                return ProcessingResult(
+                    document_id=document_id,
+                    file_path=file_path,
+                    chunks=chunks,
+                    success=True
                 )
-                entries.append(entry)
-
-            self.vector_store.insert_batch(collection_name, entries)
-
-            logger.info(f"Successfully processed document {document_id}: {len(chunks)} chunks")
-
-            return ProcessingResult(
-                document_id=document_id,
-                file_path=file_path,
-                chunks=chunks,
-                success=True
-            )
 
         except Exception as e:
             logger.error(f"Error processing document {document_id}: {e}")
@@ -396,74 +417,76 @@ class DocumentProcessor:
         chunk_overlap: Optional[int] = None,
         split_mode: str = "recursive",
         separator: Optional[str] = None,
+        embedding_provider_id: Optional[str] = None,
     ) -> Iterator[Tuple[str, dict]]:
         """Yield SSE events while processing; same side effects as process_document."""
         try:
-            yield _sse_pair("phase", {"phase": "parse"})
-            parsed = parser_registry.parse(file_path)
-            content = _content_after_clean(parsed.content)
-            if not content:
-                yield _sse_pair(
-                    "error",
-                    {"message": "未能从文件提取文字（扫描版 PDF 若未装 Tesseract 可能抽不出字）"},
+            with _EmbedProviderScope(self.embedder, embedding_provider_id):
+                yield _sse_pair("phase", {"phase": "parse"})
+                parsed = parser_registry.parse(file_path)
+                content = _content_after_clean(parsed.content)
+                if not content:
+                    yield _sse_pair(
+                        "error",
+                        {"message": "未能从文件提取文字（扫描版 PDF 若未装 Tesseract 可能抽不出字）"},
+                    )
+                    return
+
+                size = chunk_size if chunk_size is not None else self.chunk_size
+                overlap = chunk_overlap if chunk_overlap is not None else self.chunk_overlap
+                yield _sse_pair("phase", {"phase": "split"})
+                meta = dict(metadata or {})
+                if isinstance(parsed.metadata, dict) and parsed.metadata.get("ocr_pages"):
+                    meta["ocr_pages"] = parsed.metadata["ocr_pages"]
+                chunks = self._build_chunks(
+                    content=content,
+                    document_id=document_id,
+                    source=file_path,
+                    metadata=meta,
+                    chunk_size=size,
+                    chunk_overlap=overlap,
+                    split_mode=split_mode,
+                    separator=separator,
                 )
-                return
-
-            size = chunk_size if chunk_size is not None else self.chunk_size
-            overlap = chunk_overlap if chunk_overlap is not None else self.chunk_overlap
-            yield _sse_pair("phase", {"phase": "split"})
-            meta = dict(metadata or {})
-            if isinstance(parsed.metadata, dict) and parsed.metadata.get("ocr_pages"):
-                meta["ocr_pages"] = parsed.metadata["ocr_pages"]
-            chunks = self._build_chunks(
-                content=content,
-                document_id=document_id,
-                source=file_path,
-                metadata=meta,
-                chunk_size=size,
-                chunk_overlap=overlap,
-                split_mode=split_mode,
-                separator=separator,
-            )
-            for c in chunks:
-                yield _sse_pair(
-                    "chunk",
-                    {
-                        "index": c.index,
-                        "content": c.content[:200],
-                        "char_count": len(c.content),
-                        "total_hint": len(chunks),
-                    },
-                )
-
-            yield _sse_pair("phase", {"phase": "embed", "total": len(chunks)})
-            texts = [c.content for c in chunks]
-            embeddings = self.embedder.embed_batch(texts)
-            for i in range(len(chunks)):
-                yield _sse_pair("embed_progress", {"embedded": i + 1, "total": len(chunks)})
-
-            dimension = self.embedder.get_dimension()
-            self.vector_store.create_collection(collection_name, dimension)
-            entries = []
-            for chunk, embedding in zip(chunks, embeddings):
-                entries.append(
-                    VectorEntry(
-                        id=chunk.chunk_id,
-                        vector=embedding,
-                        text=chunk.content,
-                        metadata={
-                            "document_id": document_id,
-                            "chunk_index": chunk.index,
-                            **chunk.metadata,
+                for c in chunks:
+                    yield _sse_pair(
+                        "chunk",
+                        {
+                            "index": c.index,
+                            "content": c.content[:200],
+                            "char_count": len(c.content),
+                            "total_hint": len(chunks),
                         },
                     )
-                )
-            self.vector_store.insert_batch(collection_name, entries)
 
-            metrics = compute_chunk_metrics([c.content for c in chunks])
-            metrics["chunks_created"] = len(chunks)
-            yield _sse_pair("metrics", metrics)
-            yield _sse_pair("phase", {"phase": "done", "chunks_created": len(chunks)})
+                yield _sse_pair("phase", {"phase": "embed", "total": len(chunks)})
+                texts = [c.content for c in chunks]
+                embeddings = self.embedder.embed_batch(texts)
+                for i in range(len(chunks)):
+                    yield _sse_pair("embed_progress", {"embedded": i + 1, "total": len(chunks)})
+
+                dimension = self.embedder.get_dimension()
+                self.vector_store.create_collection(collection_name, dimension)
+                entries = []
+                for chunk, embedding in zip(chunks, embeddings):
+                    entries.append(
+                        VectorEntry(
+                            id=chunk.chunk_id,
+                            vector=embedding,
+                            text=chunk.content,
+                            metadata={
+                                "document_id": document_id,
+                                "chunk_index": chunk.index,
+                                **chunk.metadata,
+                            },
+                        )
+                    )
+                self.vector_store.insert_batch(collection_name, entries)
+
+                metrics = compute_chunk_metrics([c.content for c in chunks])
+                metrics["chunks_created"] = len(chunks)
+                yield _sse_pair("metrics", metrics)
+                yield _sse_pair("phase", {"phase": "done", "chunks_created": len(chunks)})
         except Exception as e:
             logger.error("process stream error: %s", e)
             yield _sse_pair("error", {"message": str(e)})
@@ -479,6 +502,7 @@ class DocumentProcessor:
         mmr_lambda: float = 0.5,
         search_mode: str = "semantic",
         hybrid_semantic_weight: float = 0.7,
+        embedding_provider_id: Optional[str] = None,
     ) -> List[dict]:
         """Search for relevant document chunks.
 
@@ -505,15 +529,16 @@ class DocumentProcessor:
         semantic_results = []
         keyword_results = []
 
-        if mode in ("semantic", "hybrid"):
-            query_embedding = self.embedder.embed(query)
-            semantic_results = self.vector_store.search(
-                collection_name=collection_name,
-                query_vector=query_embedding,
-                top_k=fetch_k,
-                document_ids=document_ids,
-                include_vectors=use_mmr,
-            )
+        with _EmbedProviderScope(self.embedder, embedding_provider_id):
+            if mode in ("semantic", "hybrid"):
+                query_embedding = self.embedder.embed(query)
+                semantic_results = self.vector_store.search(
+                    collection_name=collection_name,
+                    query_vector=query_embedding,
+                    top_k=fetch_k,
+                    document_ids=document_ids,
+                    include_vectors=use_mmr,
+                )
         if mode in ("keyword", "hybrid") and hasattr(self.vector_store, "keyword_search"):
             keyword_results = self.vector_store.keyword_search(
                 collection_name=collection_name,

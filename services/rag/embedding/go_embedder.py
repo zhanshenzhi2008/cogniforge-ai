@@ -27,6 +27,7 @@ class GoEmbedder(BaseEmbedder):
     ):
         self.api_url = (api_url or os.getenv("COGNIFORGE_API_URL", "http://localhost:8080")).rstrip("/")
         self.model = model or os.getenv("EMBEDDING_MODEL") or ""
+        self.provider_id: Optional[str] = None  # per-request KB binding
         self._dimension: Optional[int] = None
         self._client = httpx.Client(timeout=timeout)
         logger.info("Go embedder initialized api_url=%s model=%s", self.api_url, self.model or "(provider default)")
@@ -40,8 +41,16 @@ class GoEmbedder(BaseEmbedder):
             return []
 
         payload: dict = {"input": texts}
+        if self.provider_id:
+            payload["provider_id"] = self.provider_id
+        if self.model:
+            payload["model"] = self.model
         url = f"{self.api_url}/api/v1/embeddings"
-        logger.info("Calling Go embeddings for %s texts", len(texts))
+        logger.info(
+            "Calling Go embeddings for %s texts provider_id=%s",
+            len(texts),
+            self.provider_id or "(default)",
+        )
         resp = self._client.post(url, json=payload)
         resp.raise_for_status()
         body = resp.json()

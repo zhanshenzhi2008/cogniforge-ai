@@ -104,6 +104,7 @@ class ProcessRequest(BaseModel):
     chunk_overlap: Optional[int] = None
     split_mode: Optional[str] = "recursive"
     separator: Optional[str] = None
+    embedding_provider_id: Optional[str] = None
 
 
 class PreviewRequest(BaseModel):
@@ -145,6 +146,7 @@ class SearchRequest(BaseModel):
     # Go 侧可能传 rerank；Python 检索不执行外部 Rerank（由 Go 完成）
     rerank: Optional[bool] = None
     rerank_provider_id: Optional[str] = None
+    embedding_provider_id: Optional[str] = None
 
 
 class SearchResult(BaseModel):
@@ -184,6 +186,7 @@ async def process_document(request: ProcessRequest):
             chunk_overlap=request.chunk_overlap,
             split_mode=request.split_mode or "recursive",
             separator=request.separator,
+            embedding_provider_id=request.embedding_provider_id,
         )
 
         return {
@@ -329,6 +332,7 @@ async def process_document_stream(request: ProcessRequest):
             chunk_overlap=request.chunk_overlap,
             split_mode=request.split_mode or "recursive",
             separator=request.separator,
+            embedding_provider_id=request.embedding_provider_id,
         ):
             yield _sse_bytes(event, data)
 
@@ -366,6 +370,7 @@ async def search_knowledge(request: SearchRequest):
             mmr_lambda=float(request.mmr_lambda),
             search_mode=request.search_mode or "semantic",
             hybrid_semantic_weight=hy,
+            embedding_provider_id=request.embedding_provider_id,
         )
 
         return {
