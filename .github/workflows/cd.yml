@@ -137,13 +137,15 @@ jobs:
 
     steps:
       - name: Deploy to remote server via SSH
+        id: deploy
+        continue-on-error: true
         uses: appleboy/ssh-action@v1
         with:
           host: ${{ secrets.DEPLOY_HOST }}
           username: ${{ secrets.DEPLOY_USER }}
           key: ${{ secrets.DEPLOY_SSH_KEY }}
           port: ${{ secrets.DEPLOY_SSH_PORT || '22' }}
-          timeout: 15m
+          timeout: 60s
           command_timeout: 15m
           envs: DEPLOY_PATH,COMPOSE_FILE,COMPOSE_SERVICES,IMAGE_REGISTRY,IMAGE_NAMESPACE,IMAGE_NAME,CRAWL_IMAGE_NAME
           script: |
@@ -152,7 +154,19 @@ jobs:
             echo "=== SSH OK $(whoami)@$(hostname) ==="
 
             # ── 登录镜像仓库 ─────────────────────────────────────
-            echo "${{ secrets.GITHUB_TOKEN }}" | docker login $IMAGE_REGISTRY -u "${{ github.actor }}" --password-stdin
+            login_ok=0
+            for i in 1 2 3 4 5; do
+              if echo "${{ secrets.GITHUB_TOKEN }}" | docker login "$IMAGE_REGISTRY" -u "${{ github.actor }}" --password-stdin; then
+                login_ok=1
+                break
+              fi
+              echo "GHCR login failed, retry $i/5"
+              sleep 8
+            done
+            if [ "$login_ok" != "1" ]; then
+              echo "ERROR: docker login ghcr.io failed"
+              exit 1
+            fi
 
             # ── 确保公用库网络存在（compose 用 driver+name，不用 external）──
             docker network inspect db-net >/dev/null 2>&1 || {
@@ -174,10 +188,25 @@ jobs:
             # ── 拉取镜像（直接拉 latest，与 compose 一致）─────────
             AI_IMAGE="$IMAGE_REGISTRY/$IMAGE_NAMESPACE/$IMAGE_NAME"
             CRAWL_IMAGE="$IMAGE_REGISTRY/$IMAGE_NAMESPACE/$CRAWL_IMAGE_NAME"
-            echo "拉取镜像: ${AI_IMAGE}:latest"
-            docker pull "${AI_IMAGE}:latest"
-            echo "拉取镜像: ${CRAWL_IMAGE}:latest"
-            docker pull "${CRAWL_IMAGE}:latest"
+            pull_one() {
+              img="$1"
+              echo "拉取镜像: ${img}:latest"
+              ok=0
+              for i in 1 2 3 4 5; do
+                if docker pull "${img}:latest"; then
+                  ok=1
+                  break
+                fi
+                echo "docker pull ${img} failed, retry $i/5"
+                sleep 8
+              done
+              if [ "$ok" != "1" ]; then
+                echo "ERROR: docker pull ${img}:latest failed"
+                exit 1
+              fi
+            }
+            pull_one "$AI_IMAGE"
+            pull_one "$CRAWL_IMAGE"
 
             # ── 重启容器 ─────────────────────────────────────────
             docker compose -f "$DEPLOY_PATH/$COMPOSE_FILE" up -d --no-deps $COMPOSE_SERVICES
@@ -190,6 +219,80 @@ jobs:
             docker compose -f "$DEPLOY_PATH/$COMPOSE_FILE" logs --tail=20 $COMPOSE_SERVICES
 
             # 不在此处 prune：与其它仓并行 pull 会撞 containerd lease
+
+      - name: Wait before SSH retry
+        if: steps.deploy.outcome == 'failure'
+        run: sleep 15
+
+      - name: Retry deploy if SSH flaked
+        if: steps.deploy.outcome == 'failure'
+        uses: appleboy/ssh-action@v1
+        with:
+          host: ${{ secrets.DEPLOY_HOST }}
+          username: ${{ secrets.DEPLOY_USER }}
+          key: ${{ secrets.DEPLOY_SSH_KEY }}
+          port: ${{ secrets.DEPLOY_SSH_PORT || '22' }}
+          timeout: 60s
+          command_timeout: 15m
+          envs: DEPLOY_PATH,COMPOSE_FILE,COMPOSE_SERVICES,IMAGE_REGISTRY,IMAGE_NAMESPACE,IMAGE_NAME,CRAWL_IMAGE_NAME
+          script: |
+            set -e
+            export DOCKER_CLI_HINTS=false
+            echo "=== SSH OK $(whoami)@$(hostname) ==="
+
+            login_ok=0
+            for i in 1 2 3 4 5; do
+              if echo "${{ secrets.GITHUB_TOKEN }}" | docker login "$IMAGE_REGISTRY" -u "${{ github.actor }}" --password-stdin; then
+                login_ok=1
+                break
+              fi
+              echo "GHCR login failed, retry $i/5"
+              sleep 8
+            done
+            if [ "$login_ok" != "1" ]; then
+              echo "ERROR: docker login ghcr.io failed"
+              exit 1
+            fi
+
+            docker network inspect db-net >/dev/null 2>&1 || {
+              echo "ERROR: db-net 不存在，请先在 /opt/databases 起 PG/Redis（compose name: db-net）"
+              exit 1
+            }
+
+            if [ ! -d "$DEPLOY_PATH" ]; then
+              echo "ERROR: 部署目录 $DEPLOY_PATH 不存在"
+              exit 1
+            fi
+            if [ ! -f "$DEPLOY_PATH/$COMPOSE_FILE" ]; then
+              echo "ERROR: $DEPLOY_PATH/$COMPOSE_FILE 不存在"
+              exit 1
+            fi
+
+            AI_IMAGE="$IMAGE_REGISTRY/$IMAGE_NAMESPACE/$IMAGE_NAME"
+            CRAWL_IMAGE="$IMAGE_REGISTRY/$IMAGE_NAMESPACE/$CRAWL_IMAGE_NAME"
+            pull_one() {
+              img="$1"
+              echo "拉取镜像: ${img}:latest"
+              ok=0
+              for i in 1 2 3 4 5; do
+                if docker pull "${img}:latest"; then
+                  ok=1
+                  break
+                fi
+                echo "docker pull ${img} failed, retry $i/5"
+                sleep 8
+              done
+              if [ "$ok" != "1" ]; then
+                echo "ERROR: docker pull ${img}:latest failed"
+                exit 1
+              fi
+            }
+            pull_one "$AI_IMAGE"
+            pull_one "$CRAWL_IMAGE"
+
+            docker compose -f "$DEPLOY_PATH/$COMPOSE_FILE" up -d --no-deps $COMPOSE_SERVICES
+            sleep 15
+            docker compose -f "$DEPLOY_PATH/$COMPOSE_FILE" ps $COMPOSE_SERVICES
 
       - name: Notify on failure
         if: failure()
