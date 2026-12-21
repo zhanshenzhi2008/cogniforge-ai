@@ -55,7 +55,7 @@ async def lifespan(app: FastAPI):
         logger.info("model config cache empty (Go will fill Redis on first chat or provider save)")
     
     # LLM: call Go only. Keys / model live in ai_providers (Models page).
-    go_api = os.getenv("COGNIFORGE_API_URL", "http://localhost:8080").rstrip("/")
+    go_api = os.getenv("COGNIFORGE_API_URL", "http://localhost:8180").rstrip("/")
     go_llm = GoGateway(api_url=go_api)
     app.state.llm_providers = {
         "default": go_llm,
@@ -200,6 +200,6 @@ if __name__ == "__main__":
     uvicorn.run(
         "app.main:app",
         host="0.0.0.0",
-        port=8086,
+        port=8181,
         reload=True
     )

@@ -25,7 +25,7 @@ class GoGateway(LLMProvider):
     """LLMProvider that forwards chat to cogniforge (Go) HTTP APIs."""
 
     def __init__(self, api_url: Optional[str] = None, timeout: float = 120.0):
-        self.api_url = (api_url or os.getenv("COGNIFORGE_API_URL", "http://localhost:8080")).rstrip("/")
+        self.api_url = (api_url or os.getenv("COGNIFORGE_API_URL", "http://localhost:8180")).rstrip("/")
         self._client = httpx.AsyncClient(timeout=timeout)
         logger.info("Go LLM gateway initialized api_url=%s", self.api_url)
 

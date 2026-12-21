@@ -15,7 +15,7 @@ fi
 
 # Default values
 HOST="${HOST:-0.0.0.0}"
-PORT="${PORT:-8086}"
+PORT="${PORT:-8181}"
 LOG_LEVEL="${LOG_LEVEL:-INFO}"
 
 echo "======================================"
@@ -28,7 +28,7 @@ echo "======================================"
 
 # Check Go backend URL (LLM keys live in Go / Models page, not here)
 if [ -z "$COGNIFORGE_API_URL" ]; then
-    echo "Note: COGNIFORGE_API_URL unset, defaulting to http://localhost:8080"
+    echo "Note: COGNIFORGE_API_URL unset, defaulting to http://localhost:8180"
 fi
 
 # Start the server

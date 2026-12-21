@@ -25,7 +25,7 @@ class GoEmbedder(BaseEmbedder):
         model: Optional[str] = None,
         timeout: float = 60.0,
     ):
-        self.api_url = (api_url or os.getenv("COGNIFORGE_API_URL", "http://localhost:8080")).rstrip("/")
+        self.api_url = (api_url or os.getenv("COGNIFORGE_API_URL", "http://localhost:8180")).rstrip("/")
         self.model = model or os.getenv("EMBEDDING_MODEL") or ""
         self.provider_id: Optional[str] = None  # per-request KB binding
         self._dimension: Optional[int] = None

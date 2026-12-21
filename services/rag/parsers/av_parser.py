@@ -58,7 +58,7 @@ def extract_audio_wav(src: str, dest_wav: str, max_duration_sec: int) -> None:
 
 
 def transcribe_via_go(wav_path: str, language: str = "") -> dict:
-    api_url = (os.getenv("COGNIFORGE_API_URL") or "http://localhost:8080").rstrip("/")
+    api_url = (os.getenv("COGNIFORGE_API_URL") or "http://localhost:8180").rstrip("/")
     url = f"{api_url}/api/v1/audio/transcriptions"
     timeout = float(os.getenv("RAG_ASR_TIMEOUT_SEC") or "600")
     data = {}

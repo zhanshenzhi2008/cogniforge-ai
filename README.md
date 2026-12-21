@@ -20,16 +20,16 @@ FastAPI-based AI service: Agent、RAG（解析/分块/向量库）、Memory。
 浏览器 / 控制台
         │
         ▼
-   Go 后端 :8080          ← 唯一拿 Key、调供应商
+   Go 后端 本机 :8180 / 生产 :8080          ← 唯一拿 Key、调供应商
    ai_providers
         │
         ├─ 聊天：直接调 DeepSeek / OpenAI
-        ├─ 知识库 CRUD：HTTP → Python :8086 /api/rag
+        ├─ 知识库 CRUD：HTTP → Python 本机 :8181 / 生产 :8086 /api/rag
         └─ embeddings：直接调供应商 /v1/embeddings
                 ▲
                 │  Python Agent / LLM / RAG embedding
                 │  回调 Go，不自己持有 API Key
-        Python :8086
+        Python 本机 :8181 / 生产 :8086
         解析 / 分块 / pgvector / Agent 工具
 ```
 
@@ -92,14 +92,14 @@ pip install -e ".[dev]"
 cp .env.example .env
 ```
 
-本地开发把 `COGNIFORGE_API_URL` 设为 `http://localhost:8080`，并先启动 Go 后端。
+本地开发把 `COGNIFORGE_API_URL` 设为 `http://localhost:8180`，并先启动 Go 后端。
 
 ### 3. Start the Server
 
 ```bash
 ./start.sh
 # or
-uvicorn app.main:app --host 0.0.0.0 --port 8086 --reload
+uvicorn app.main:app --host 0.0.0.0 --port 8181 --reload
 ```
 
 ## Environment Variables
@@ -108,7 +108,7 @@ LLM 密钥**不要**写在 Python `.env` 里。只配 Go 地址；Key 在控制�
 
 | Variable | Description | Default |
 |----------|-------------|---------|
-| `COGNIFORGE_API_URL` | Go 后端地址 | `http://localhost:8080` |
+| `COGNIFORGE_API_URL` | Go 后端地址 | `http://localhost:8180` |
 | `REDIS_HOST` | Redis（与 Go 共用 `cogniforge:modelcfg:*`） | `localhost` |
 | `REDIS_PORT` | Redis port | `6379` |
 | `REDIS_PWD` | Redis password | empty |
@@ -130,14 +130,14 @@ LLM 密钥**不要**写在 Python `.env` 里。只配 Go 地址；Key 在控制�
 ### Health Check
 
 ```bash
-curl http://localhost:8086/health
+curl http://localhost:8181/health
 ```
 
 ### LLM Endpoints (`/api/llm`)
 
 ```bash
 # Chat（实际转发到 Go，用模型页当前启用的供应商）
-curl -X POST http://localhost:8086/api/llm/chat \
+curl -X POST http://localhost:8181/api/llm/chat \
   -H "Content-Type: application/json" \
   -d '{
     "messages": [{"role": "user", "content": "Hello!"}]
@@ -148,7 +148,7 @@ curl -X POST http://localhost:8086/api/llm/chat \
 
 ```bash
 # Agent chat with tools
-curl -X POST http://localhost:8086/api/agent/chat \
+curl -X POST http://localhost:8181/api/agent/chat \
   -H "Content-Type: application/json" \
   -d '{
     "system_prompt": "You are a helpful assistant.",
@@ -161,7 +161,7 @@ curl -X POST http://localhost:8086/api/agent/chat \
 
 ```bash
 # Save to memory
-curl -X POST http://localhost:8086/api/memory/save \
+curl -X POST http://localhost:8181/api/memory/save \
   -H "Content-Type: application/json" \
   -d '{
     "session_id": "user_123",
@@ -169,17 +169,17 @@ curl -X POST http://localhost:8086/api/memory/save \
   }'
 
 # Get memory
-curl http://localhost:8086/api/memory/user_123?limit=10
+curl http://localhost:8181/api/memory/user_123?limit=10
 
 # Clear memory
-curl -X DELETE http://localhost:8086/api/memory/user_123
+curl -X DELETE http://localhost:8181/api/memory/user_123
 ```
 
 ### RAG Endpoints (`/api/rag`)
 
 ```bash
 # Process document（可选 chunk_size / chunk_overlap / split_mode / separator）
-curl -X POST http://localhost:8086/api/rag/process \
+curl -X POST http://localhost:8181/api/rag/process \
   -H "Content-Type: application/json" \
   -d '{
     "file_path": "/path/to/document.pdf",
@@ -191,7 +191,7 @@ curl -X POST http://localhost:8086/api/rag/process \
   }'
 
 # Preview chunks only（不向量化；split_mode: recursive | fixed | separator）
-curl -X POST http://localhost:8086/api/rag/preview \
+curl -X POST http://localhost:8181/api/rag/preview \
   -H "Content-Type: application/json" \
   -d '{
     "file_path": "/path/to/document.pdf",
@@ -202,7 +202,7 @@ curl -X POST http://localhost:8086/api/rag/preview \
   }'
 
 # Search knowledge base
-curl -X POST http://localhost:8086/api/rag/search \
+curl -X POST http://localhost:8181/api/rag/search \
   -H "Content-Type: application/json" \
   -d '{
     "query": "What is the main topic?",
@@ -211,7 +211,7 @@ curl -X POST http://localhost:8086/api/rag/search \
   }'
 
 # Upload and process
-curl -X POST http://localhost:8086/api/rag/upload \
+curl -X POST http://localhost:8181/api/rag/upload \
   -F "file=@document.pdf" \
   -F "document_id=doc_001" \
   -F "collection_name=my_kb"

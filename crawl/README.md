@@ -12,7 +12,7 @@
 ```bash
 cd crawl
 pip install fastapi uvicorn pydantic
-CRAWL4AI_STUB=1 uvicorn main:app --host 0.0.0.0 --port 8087
+CRAWL4AI_STUB=1 uvicorn main:app --host 0.0.0.0 --port 8182
 ```
 
 ## 真爬虫镜像
