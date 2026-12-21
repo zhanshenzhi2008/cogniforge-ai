@@ -20,8 +20,8 @@ CRAWL4AI_STUB=1 uvicorn main:app --host 0.0.0.0 --port 8182
 ```bash
 # 在 cogniforge-ai 仓根
 docker build -f Dockerfile.crawl -t cogniforge-crawl:local .
-docker run --rm -p 8087:8087 cogniforge-crawl:local
+docker run --rm -p 8182:8182 cogniforge-crawl:local
 ```
 
 生产：见同仓 `docker-compose-ai.yml` 服务 `cogniforge-crawl`；Go `.env` 设  
-`CRAWL4AI_URL=http://cogniforge-crawl:8087`。
+`CRAWL4AI_URL=http://cogniforge-crawl:8182`。

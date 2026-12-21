@@ -12,7 +12,7 @@ FastAPI-based AI service: Agent、RAG（解析/分块/向量库）、Memory。
 - **Memory Management**: Conversation history and context
 - **Function Calling**: Tool registration and execution
 
-> **Crawl4AI**：`crawl/` + `Dockerfile.crawl` + compose 服务 `cogniforge-crawl`（8087）。Go：`engine=crawl4ai` + `CRAWL4AI_URL`。本地可 `CRAWL4AI_STUB=1`。镜像推 GHCR 的 CD 可后续补。现网默认仍可用 Jina / Firecrawl / basic。
+> **Crawl4AI**：`crawl/` + `Dockerfile.crawl` + compose 服务 `cogniforge-crawl`（8182）。Go：`engine=crawl4ai` + `CRAWL4AI_URL`。本地可 `CRAWL4AI_STUB=1`。镜像推 GHCR 的 CD 可后续补。现网默认仍可用 Jina / Firecrawl / basic。
 
 ## Architecture
 
@@ -20,16 +20,16 @@ FastAPI-based AI service: Agent、RAG（解析/分块/向量库）、Memory。
 浏览器 / 控制台
         │
         ▼
-   Go 后端 本机 :8180 / 生产 :8080          ← 唯一拿 Key、调供应商
+   Go 后端 :8180          ← 唯一拿 Key、调供应商
    ai_providers
         │
         ├─ 聊天：直接调 DeepSeek / OpenAI
-        ├─ 知识库 CRUD：HTTP → Python 本机 :8181 / 生产 :8086 /api/rag
+        ├─ 知识库 CRUD：HTTP → Python :8181 /api/rag
         └─ embeddings：直接调供应商 /v1/embeddings
                 ▲
                 │  Python Agent / LLM / RAG embedding
                 │  回调 Go，不自己持有 API Key
-        Python 本机 :8181 / 生产 :8086
+        Python :8181
         解析 / 分块 / pgvector / Agent 工具
 ```
 
@@ -234,7 +234,7 @@ Python LLM    →  Go /api/v1/chat/*   （同一套 ai_providers）
 Python embed  →  Go /api/v1/embeddings
 ```
 
-生产：与 Go 共用 `/opt/project/cogniforge/.env`，写 `COGNIFORGE_API_URL=http://cogniforge:8080`、`COGNIFORGE_PORT=8080`；`docker-compose-ai.yml` 只 `env_file`，不写死业务变量。AI 监听由 Dockerfile CMD 固定 `0.0.0.0:8086`。
+生产：与 Go 共用 `/opt/project/cogniforge/.env`，写 `COGNIFORGE_API_URL=http://cogniforge:8180`、`COGNIFORGE_PORT=8180`、`COGNIFORGE_AI_URL=http://cogniforge-ai:8181`；`docker-compose-ai.yml` 只 `env_file`，不写死业务变量。AI 监听由 Dockerfile CMD 固定 `0.0.0.0:8181`。
 
 ## License
 

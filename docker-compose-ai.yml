@@ -4,7 +4,7 @@
 # 单部署根目录：三个仓的 compose 都集中到 /opt/project/cogniforge/
 # 数据库：经 external 网络 db-net 访问 pgsql（pgvector）；LLM 一律回调 Go，不读 API Key
 # 注意：AI 服务不直接对外，由 Go 后端代理访问
-# 配置：全部走同级 .env（env_file）；监听地址见 Dockerfile CMD（0.0.0.0:8086）
+# 配置：全部走同级 .env（env_file）；监听地址见 Dockerfile CMD（0.0.0.0:8181）
 # =============================================================================
 
 services:
@@ -16,7 +16,7 @@ services:
     mem_reservation: ${AI_MEM_RESERVATION:-256m}
     cpus: ${AI_CPUS:-1.0}
     expose:
-      - "8086"
+      - "8181"
     env_file:
       - .env
     volumes:
@@ -30,13 +30,13 @@ services:
     labels:
       - "traefik.enable=false"   # AI 服务不直接对外，由 Go 后端代理
     healthcheck:
-      test: ["CMD", "python", "-c", "import httpx; httpx.get('http://localhost:8086/health')"]
+      test: ["CMD", "python", "-c", "import httpx; httpx.get('http://localhost:8181/health')"]
       interval: 30s
       timeout: 10s
       retries: 3
       start_period: 30s
 
-  # 网页入库 Crawl4AI（Go CRAWL4AI_URL=http://cogniforge-crawl:8087）；不对外暴露
+  # 网页入库 Crawl4AI（Go CRAWL4AI_URL=http://cogniforge-crawl:8182）；不对外暴露
   cogniforge-crawl:
     image: ghcr.io/${IMAGE_NAMESPACE:-zhanshenzhi2008}/cogniforge-crawl:latest
     container_name: cogniforge-crawl
@@ -46,7 +46,7 @@ services:
     mem_reservation: ${CRAWL_MEM_RESERVATION:-256m}
     cpus: ${CRAWL_CPUS:-0.5}
     expose:
-      - "8087"
+      - "8182"
     environment:
       CRAWL4AI_STUB: ${CRAWL4AI_STUB:-0}
     networks:
@@ -54,7 +54,7 @@ services:
     labels:
       - "traefik.enable=false"
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8087/health', timeout=10)"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8182/health', timeout=10)"]
       interval: 30s
       timeout: 15s
       retries: 3
